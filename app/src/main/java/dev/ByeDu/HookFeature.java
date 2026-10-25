@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;

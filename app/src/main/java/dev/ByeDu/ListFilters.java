@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import java.util.ArrayList;
 import java.util.List;

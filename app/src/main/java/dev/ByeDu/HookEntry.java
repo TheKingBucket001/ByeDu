@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.app.Activity;
 import android.content.Context;
@@ -48,7 +48,7 @@ import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface;
 
 public final class HookEntry extends XposedModule {
-    private static final String TAG = "FuckBaiduInput";
+    private static final String TAG = "ByeDu";
     private static final String TARGET_PACKAGE = "com.baidu.input_oppo";
     private static final String SETTINGS_FEEDBACK_KEY = "FEEDBACK";
     private static final String SETTINGS_CIKU_KEY = "ciku";

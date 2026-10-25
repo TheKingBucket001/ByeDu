@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.app.Application;
 

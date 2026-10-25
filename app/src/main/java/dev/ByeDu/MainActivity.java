@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.app.Activity;
 import android.app.PendingIntent;
@@ -10,7 +10,7 @@ import android.util.Log;
 
 /** One-shot authenticated bridge that makes the settings Provider visible to the host. */
 public final class MainActivity extends Activity {
-    private static final String TAG = "FuckBaiduInput";
+    private static final String TAG = "ByeDu";
     private static final ModuleDiagnostics DIAGNOSTICS =
             new ModuleDiagnostics((priority, message) -> Log.println(priority, TAG, message));
 

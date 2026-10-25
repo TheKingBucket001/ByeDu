@@ -1,10 +1,10 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.net.Uri;
 
 /** Wire constants for the module settings Provider and RemotePreferences group. */
 public final class HookSettingsContract {
-    public static final String MODULE_PACKAGE = "com.fuckbaiduinput";
+    public static final String MODULE_PACKAGE = "dev.ByeDu";
     public static final String TARGET_PACKAGE = "com.baidu.input_oppo";
     public static final int TARGET_VERSION_CODE = 7244;
     public static final String TARGET_CERT_SHA256 =

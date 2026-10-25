@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -210,7 +210,7 @@ final class ModuleDiagnostics {
             }
             for (StackTraceElement location : trace) {
                 String method = location.getMethodName();
-                if (location.getClassName().startsWith("com.fuckbaiduinput.")
+                if (location.getClassName().startsWith("dev.ByeDu.")
                         && !"findClass".equals(method) && !"findMethod".equals(method)
                         && !"findField".equals(method) && !"findConstructor".equals(method)) {
                     detail.append(" module_at=").append(safeToken(location.getClassName()))

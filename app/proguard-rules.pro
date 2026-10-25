@@ -1,11 +1,11 @@
--keep class com.fuckbaiduinput.HookEntry { *; }
--keep class com.fuckbaiduinput.MainActivity { *; }
--keep class com.fuckbaiduinput.HookSettingsApplication { *; }
--keep class com.fuckbaiduinput.HookSettingsProvider { *; }
--keep class com.fuckbaiduinput.HookSettingsContract { *; }
--keep class com.fuckbaiduinput.TargetIdentityVerifier { *; }
--keep enum com.fuckbaiduinput.HookFeature { *; }
--keep class com.fuckbaiduinput.FeatureSnapshot { *; }
+-keep class dev.ByeDu.HookEntry { *; }
+-keep class dev.ByeDu.MainActivity { *; }
+-keep class dev.ByeDu.HookSettingsApplication { *; }
+-keep class dev.ByeDu.HookSettingsProvider { *; }
+-keep class dev.ByeDu.HookSettingsContract { *; }
+-keep class dev.ByeDu.TargetIdentityVerifier { *; }
+-keep enum dev.ByeDu.HookFeature { *; }
+-keep class dev.ByeDu.FeatureSnapshot { *; }
 
 -keep class io.github.libxposed.service.SecureXposedProvider { *; }
 -keep class io.github.libxposed.service.XposedServiceHelper { *; }

@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.app.Activity;
 import android.app.PendingIntent;
@@ -29,13 +29,13 @@ import java.util.concurrent.Executors;
 /** Builds module controls with the host's own COUI preference classes. */
 final class HostSettingsUi {
     private static final Executor SETTINGS_WRITES = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "FuckBaiduInput-settings");
+        Thread thread = new Thread(task, "ByeDu-settings");
         thread.setDaemon(true);
         return thread;
     });
-    static final String ACTION = "com.fuckbaiduinput.action.HOOK_SETTINGS";
-    static final String EXTRA_PAGE = "com.fuckbaiduinput.extra.PAGE";
-    static final String EXTRA_SCHEMA = "com.fuckbaiduinput.extra.SCHEMA";
+    static final String ACTION = "dev.ByeDu.action.HOOK_SETTINGS";
+    static final String EXTRA_PAGE = "dev.ByeDu.extra.PAGE";
+    static final String EXTRA_SCHEMA = "dev.ByeDu.extra.SCHEMA";
 
     static final String PAGE_ROOT = "root";
     static final String PAGE_CLIPBOARD = "clipboard";
@@ -51,15 +51,15 @@ final class HostSettingsUi {
     private static final String HOST_SUB_CONFIG_ACTIVITY =
             "com.baidu.input.ImeSubConfigActivity";
     private static final String HOST_TURBO_PREFERENCE_KEY = "pref_key_turbo_mode";
-    private static final String ENTRY_KEY = "com.fuckbaiduinput.preference.HOOK_SETTINGS";
-    private static final String PAGE_KEY_PREFIX = "com.fuckbaiduinput.preference.PAGE.";
+    private static final String ENTRY_KEY = "dev.ByeDu.preference.HOOK_SETTINGS";
+    private static final String PAGE_KEY_PREFIX = "dev.ByeDu.preference.PAGE.";
     private static final String BATCH_CATEGORY_KEY =
-            "com.fuckbaiduinput.preference.BATCH_CATEGORY";
+            "dev.ByeDu.preference.BATCH_CATEGORY";
     private static final String SET_TYPE_EXTRA = "settype";
     private static final String TITLE_EXTRA = "title";
     private static final byte MODULE_PAGE_TYPE = 18;
     private static final int MODULE_SCHEMA = 1;
-    private static final String MODULE_TITLE = "\ud83d\udeab fuckinginput";
+    private static final String MODULE_TITLE = "\ud83d\udeab ByeDu";
     private static final int BRIDGE_REQUEST_CODE = 0x4642;
     private static final int DESTINATION_REQUEST_CODE = 0x4643;
 

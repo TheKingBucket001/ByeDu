@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** Accepts the framework service Binder only from root or system_server. */
 public final class SecureXposedProvider extends ContentProvider {
-    private static final String TAG = "FuckBaiduInput";
+    private static final String TAG = "ByeDu";
     private static final String METHOD_SEND_BINDER = "SendBinder";
     private static final String EXTRA_BINDER = "binder";
     private static final AtomicLong REJECTED_CALLS = new AtomicLong();

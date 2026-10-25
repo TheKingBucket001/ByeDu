@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
@@ -19,7 +19,7 @@ import io.github.libxposed.service.XposedService;
 
 /** Narrow, authenticated write bridge from the host settings page to RemotePreferences. */
 public final class HookSettingsProvider extends ContentProvider {
-    private static final String TAG = "FuckBaiduInput";
+    private static final String TAG = "ByeDu";
     private static final Object WRITE_LOCK = new Object();
     private final ModuleDiagnostics diagnostics =
             new ModuleDiagnostics((priority, message) -> Log.println(priority, TAG, message));

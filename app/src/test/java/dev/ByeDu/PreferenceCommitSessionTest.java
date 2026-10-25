@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;

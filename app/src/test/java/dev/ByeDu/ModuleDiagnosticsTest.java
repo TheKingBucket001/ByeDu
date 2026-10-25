@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 import org.junit.Test;
 
@@ -226,13 +226,13 @@ public final class ModuleDiagnosticsTest {
         Throwable failure = new NoSuchMethodException("must not expose an arbitrary message");
         failure.setStackTrace(new StackTraceElement[] {
                 new StackTraceElement("java.lang.Class", "getDeclaredMethod", "Class.java", 200),
-                new StackTraceElement("com.fuckbaiduinput.HookEntry", "findMethod", "HookEntry.java", 3500),
-                new StackTraceElement("com.fuckbaiduinput.HookEntry", "lambda$hookShopTabs$7", "HookEntry.java", 2120)
+                new StackTraceElement("dev.ByeDu.HookEntry", "findMethod", "HookEntry.java", 3500),
+                new StackTraceElement("dev.ByeDu.HookEntry", "lambda$hookShopTabs$7", "HookEntry.java", 2120)
         });
         diagnostics.error("install", "shop tabs", failure);
 
         String message = events.get(0).message;
-        assertTrue(message.contains("module_at=com.fuckbaiduinput.HookEntry.lambda$hookShopTabs$7:2120"));
+        assertTrue(message.contains("module_at=dev.ByeDu.HookEntry.lambda$hookShopTabs$7:2120"));
         assertFalse(message.contains("must not expose"));
     }
 

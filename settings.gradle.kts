@@ -28,6 +28,6 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "FuckBaiduInput"
+rootProject.name = "ByeDu"
 include(":app")
  

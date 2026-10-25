@@ -1,4 +1,4 @@
-package com.fuckbaiduinput;
+package dev.ByeDu;
 
 /** Main-thread request identity for a preference page; no Android objects are retained. */
 final class PreferenceCommitSession {
