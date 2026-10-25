@@ -6,8 +6,6 @@
   <img src="assets/readme/hero.png" width="100%" alt="ByeDu：面向 OPPO 定制版百度输入法的 LSPosed 模块" />
 </picture>
 
-# ByeDu
-
 **面向 OPPO 定制版百度输入法的本地 LSPosed 控制模块**
 
 [![Release](https://img.shields.io/github/v/release/TheKingBucket001/ByeDu?display_name=tag&label=release&color=brightgreen)](https://github.com/TheKingBucket001/ByeDu/releases/latest)
