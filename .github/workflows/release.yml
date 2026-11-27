@@ -51,7 +51,7 @@ jobs:
           ./gradlew :app:testDebugUnitTest :app:assembleDebug :app:lintDebug --stacktrace --console=plain
 
   signed-release:
-    name: Build and publish formally signed release APK
+    name: Build formally signed APK and prepare release draft
     needs: verify
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -96,7 +96,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:checkReleaseSigning :app:signRelease --stacktrace --console=plain
+          ./gradlew :app:checkReleaseSigning :app:lintRelease :app:signRelease --stacktrace --console=plain
 
       - name: Verify signature and release metadata
         env:
@@ -134,19 +134,20 @@ jobs:
           EXPECTED_CERT_SHA256="7CA9B268208613247C63081F9AC7B7697062A63CF529DE74F0A8C80973FAFC56"
           tr -d ':' < "$RUNNER_TEMP/apksigner.txt" | tr '[:lower:]' '[:upper:]' | grep -Fq "$EXPECTED_CERT_SHA256"
 
-      - name: Verify remote SSH release tag before publication
+      - name: Verify remote SSH release tag before preparing draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: node .github/scripts/verify-release-tag.mjs
 
-      - name: Create GitHub Release
+      - name: Create GitHub Release draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           gh release create "${{ github.ref_name }}" "$RELEASE_APK" \
             --title "ByeDu v$RELEASE_VERSION" \
-            --notes-file ".github/release-notes/v$RELEASE_VERSION.md" \
+            --draft \
+            --notes-file /dev/null \
             --verify-tag
 
       - name: Upload formally signed artifact

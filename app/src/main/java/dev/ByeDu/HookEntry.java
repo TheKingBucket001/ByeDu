@@ -19,6 +19,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.widget.LinearLayout;
+import android.widget.ImageView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
 
@@ -129,15 +130,10 @@ public final class HookEntry extends XposedModule {
     private static final String MAX_COUNTER_SUFFIX_ASCII = "/" + MAX_CLIP_COUNT + ")";
     private static final String ORIGINAL_COUNTER_SUFFIX_FULL_WIDTH = "/" + ORIGINAL_CLIP_COUNT + "\uff09";
     private static final String MAX_COUNTER_SUFFIX_FULL_WIDTH = "/" + MAX_CLIP_COUNT + "\uff09";
-    private static final HookProfile[] HOOK_PROFILES = {
-            new HookProfile(
-                    "8.5.302.367",
-                    "com.baidu.uq1",
-                    "com.baidu.dr1",
-                    "com.baidu.hq1",
-                    "com.baidu.dr1$i"
-            )
-    };
+    private static final String CLIPBOARD_CONFIG_CLASS = "com.baidu.uq1";
+    private static final String CLIPBOARD_PANEL_CLASS = "com.baidu.dr1";
+    private static final String CLIPBOARD_PASTE_CLASS = "com.baidu.hq1";
+    private static final String CLIPBOARD_FILTER_CLASS = "com.baidu.dr1$i";
 
     private final ModuleDiagnostics diagnostics =
             new ModuleDiagnostics((priority, message) -> log(priority, TAG, message));
@@ -171,10 +167,10 @@ public final class HookEntry extends XposedModule {
     private final Map<View, PendingEmotionEntry> pendingEmotionEntries =
             Collections.synchronizedMap(new WeakHashMap<>());
     private final CoalescingTask doutuSync = new CoalescingTask(
-            uiHandler::post, () -> runUiStateUpdate("doutu tab sync", this::applyDoutuTabs));
+            uiHandler::post, () -> runUiStateUpdate("doutu_tab_sync", this::applyDoutuTabs));
     private final CoalescingTask emotionSync =
             new CoalescingTask(uiHandler::post,
-                    () -> runUiStateUpdate("emotion store entry sync", this::applyEmotionStoreEntries));
+                    () -> runUiStateUpdate("emotion_store_entry_sync", this::applyEmotionStoreEntries));
     private final BoundedRetryCache<KeyboardLogoKey, Bitmap> customLogoCache =
             new BoundedRetryCache<>(4, 3, 30_000L);
     private final Set<Activity> feedbackActivities = Collections.synchronizedSet(
@@ -199,10 +195,8 @@ public final class HookEntry extends XposedModule {
             initializeFeatureSnapshot();
             initializeHostSettingsUi(classLoader);
             hookHostLifecycleReadiness(classLoader);
-            HookTargets targets = findMatchingTargets(classLoader);
-            if (targets == null) {
-                diagnostics.warning("initialization", "no_matching_clipboard_profile");
-            } else {
+            HookTargets targets = resolveClipboardTargets(classLoader);
+            if (targets != null) {
                 hookClipboardConfig(targets);
                 hookClipboardPanel(targets);
                 hookPasteTruncation(targets);
@@ -233,14 +227,14 @@ public final class HookEntry extends XposedModule {
         try {
             if (getApiVersion() < 101
                     || (getFrameworkProperties() & PROP_CAP_REMOTE) == 0L) {
-                logMessage("remote preferences unavailable; all features remain disabled");
+                diagnostics.warning("configuration", "remote_preferences_unavailable");
                 applyFeatureSnapshot(FeatureSnapshot.disabled());
                 return;
             }
             SharedPreferences preferences = getRemotePreferences(
                     HookSettingsContract.REMOTE_PREFERENCES_GROUP);
             if (preferences == null) {
-                logMessage("remote preferences returned null; all features remain disabled");
+                diagnostics.warning("configuration", "remote_preferences_null");
                 applyFeatureSnapshot(FeatureSnapshot.disabled());
                 return;
             }
@@ -312,11 +306,6 @@ public final class HookEntry extends XposedModule {
                     classLoader,
                     new HostSettingsUi.FeatureAccess() {
                         @Override
-                        public boolean isEnabled(HookFeature feature) {
-                            return enabled(feature);
-                        }
-
-                        @Override
                         public FeatureSnapshot snapshot() {
                             return featureSnapshot.get();
                         }
@@ -329,11 +318,11 @@ public final class HookEntry extends XposedModule {
                             return writeFeatureFlags(context, flags);
                         }
                     },
-                    this::logMessage
+                    diagnostics
             );
         } catch (Throwable t) {
             hostSettingsUi = null;
-            logMessage("host settings UI resolution failed: " + t);
+            diagnostics.error("initialization", "resolve_host_settings_ui", t);
         }
     }
 
@@ -376,21 +365,18 @@ public final class HookEntry extends XposedModule {
             );
             if (response == null
                     || !response.getBoolean(HookSettingsContract.RESULT_OK, false)) {
-                String error = response == null
-                        ? "null_response"
-                        : response.getString(HookSettingsContract.RESULT_ERROR, "unknown");
-                logMessage("feature settings commit rejected: " + error);
+                diagnostics.error("configuration", "flags_commit_rejected", null);
                 return false;
             }
             long revision = response.getLong(HookSettingsContract.RESULT_REVISION, -1L);
             if (revision < 1L) {
-                logMessage("feature settings commit returned invalid revision");
+                diagnostics.warning("configuration", "flags_commit_invalid_revision");
                 return false;
             }
             FeatureSnapshot acknowledged = FeatureSnapshot.fromAcknowledgement(
                     response.getBundle(HookSettingsContract.RESULT_SNAPSHOT));
             if (!acknowledged.isSchemaValid() || acknowledged.revision() != revision) {
-                logMessage("feature settings commit returned invalid snapshot");
+                diagnostics.warning("configuration", "flags_commit_invalid_snapshot");
                 return false;
             }
             applyFeatureSnapshot(acknowledged);
@@ -418,7 +404,7 @@ public final class HookEntry extends XposedModule {
             Object hostInfo = hostInfoClass.getDeclaredConstructor().newInstance();
             return HOST_VERSION_NAME.equals(getVersionName.invoke(hostInfo));
         } catch (Throwable t) {
-            logMessage("host version gate failed: " + t);
+            diagnostics.error("initialization", "host_version_gate", t);
             return false;
         }
     }
@@ -442,37 +428,37 @@ public final class HookEntry extends XposedModule {
                     digest.update(buffer, 0, read);
                 }
             }
-            return HOST_MANIFEST_SHA256.equals(toUpperHex(digest.digest()));
+            return HOST_MANIFEST_SHA256.equals(Hex.upper(digest.digest()));
         } catch (Throwable t) {
-            logMessage("host manifest gate failed: " + t);
+            diagnostics.error("initialization", "host_manifest_gate", t);
             return false;
         }
     }
 
-    private static String toUpperHex(byte[] value) {
-        char[] hex = "0123456789ABCDEF".toCharArray();
-        char[] result = new char[value.length * 2];
-        for (int i = 0; i < value.length; i++) {
-            int item = value[i] & 0xff;
-            result[i * 2] = hex[item >>> 4];
-            result[i * 2 + 1] = hex[item & 0x0f];
+    private HookTargets resolveClipboardTargets(ClassLoader classLoader) {
+        try {
+            Class<?> configClass = findClass(classLoader, CLIPBOARD_CONFIG_CLASS);
+            Class<?> panelClass = findClass(classLoader, CLIPBOARD_PANEL_CLASS);
+            Class<?> pasteClass = findClass(classLoader, CLIPBOARD_PASTE_CLASS);
+            Class<?> recordFilterClass = findClass(classLoader, CLIPBOARD_FILTER_CLASS);
+            return new HookTargets(
+                    findField(configClass, "a", int.class),
+                    findMethod(configClass, "a", int.class),
+                    findMethod(configClass, "d", void.class),
+                    findMethod(configClass, "e", void.class, int.class),
+                    findField(panelClass, "n", TextView.class),
+                    findMethod(panelClass, "O", void.class, List.class),
+                    findMethod(pasteClass, "r", String.class, String.class),
+                    findMethod(recordFilterClass, "q", void.class, List.class)
+            );
+        } catch (Throwable failure) {
+            diagnostics.error("initialization", "resolve_clipboard_targets", failure);
+            return null;
         }
-        return new String(result);
-    }
-
-    private HookTargets findMatchingTargets(ClassLoader classLoader) {
-        for (HookProfile profile : HOOK_PROFILES) {
-            try {
-                return profile.resolve(classLoader);
-            } catch (Throwable ignored) {
-                // Try the next known obfuscation profile.
-            }
-        }
-        return null;
     }
 
     private void hookClipboardConfig(final HookTargets targets) {
-        safe(targets.profile.configClassName + ".a", () -> hook(targets.getClipCountMethod)
+        safe(CLIPBOARD_CONFIG_CLASS + ".a", () -> hook(targets.getClipCountMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object result = chain.proceed();
@@ -483,7 +469,7 @@ public final class HookEntry extends XposedModule {
                     return result;
                 }));
 
-        safe(targets.profile.configClassName + ".d", () -> hook(targets.loadConfigMethod)
+        safe(CLIPBOARD_CONFIG_CLASS + ".d", () -> hook(targets.loadConfigMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object result = chain.proceed();
@@ -493,7 +479,7 @@ public final class HookEntry extends XposedModule {
                     return result;
                 }));
 
-        safe(targets.profile.configClassName + ".e", () -> hook(targets.setClipCountMethod)
+        safe(CLIPBOARD_CONFIG_CLASS + ".e", () -> hook(targets.setClipCountMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object result = chain.proceed();
@@ -504,7 +490,7 @@ public final class HookEntry extends XposedModule {
                         try {
                             targets.clipCountField.setInt(chain.getThisObject(), MAX_CLIP_COUNT);
                         } catch (Throwable t) {
-                            logMessage("failed to lift in-memory clip count after setter: " + t);
+                            diagnostics.error("clipboard", "lift_capacity_after_setter", t);
                         }
                     }
                     return result;
@@ -512,7 +498,7 @@ public final class HookEntry extends XposedModule {
     }
 
     private void hookClipboardPanel(final HookTargets targets) {
-        safe(targets.profile.panelClassName + ".O", () -> hook(targets.updatePanelMethod)
+        safe(CLIPBOARD_PANEL_CLASS + ".O", () -> hook(targets.updatePanelMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     Object result = chain.proceed();
@@ -524,7 +510,7 @@ public final class HookEntry extends XposedModule {
     }
 
     private void hookPasteTruncation(final HookTargets targets) {
-        safe(targets.profile.pasteClassName + ".r", () -> hook(targets.pasteTruncateMethod)
+        safe(CLIPBOARD_PASTE_CLASS + ".r", () -> hook(targets.pasteTruncateMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
                     String input = (String) chain.getArg(0);
@@ -538,7 +524,7 @@ public final class HookEntry extends XposedModule {
     }
 
     private void hookRecordLengthFilter(final HookTargets targets) {
-        safe(targets.profile.recordFilterClassName + ".q", () -> hook(targets.recordLengthFilterMethod)
+        safe(CLIPBOARD_FILTER_CLASS + ".q", () -> hook(targets.recordLengthFilterMethod)
                 .setExceptionMode(ExceptionMode.PROTECTIVE)
                 .intercept(chain -> enabled(HookFeature.CLIPBOARD_LONG_TEXT)
                         ? null
@@ -690,7 +676,7 @@ public final class HookEntry extends XposedModule {
     private void hookModuleSettingsPage(ClassLoader classLoader) {
         HostSettingsUi settingsUi = hostSettingsUi;
         if (settingsUi == null) {
-            logMessage("module settings page hook skipped: UI targets unavailable");
+            diagnostics.warning("initialization", "settings_ui_targets_unavailable");
             return;
         }
         safe("module settings page", () -> {
@@ -1304,12 +1290,13 @@ public final class HookEntry extends XposedModule {
                         if (!enabled(HookFeature.SCENARIO_RECOMMENDATION)) {
                             return chain.proceed();
                         }
+                        Object originalResults = chain.getArg(1);
                         Object filtered = filterScenarioRecommendationResults(
-                                chain.getArg(1),
+                                originalResults,
                                 cloudResultClass,
                                 resultTypeField
                         );
-                        if (filtered == null) {
+                        if (filtered == null || filtered == originalResults) {
                             return chain.proceed();
                         }
                         return chain.proceed(new Object[] {
@@ -1365,7 +1352,7 @@ public final class HookEntry extends XposedModule {
                                 return false;
                             }
                         } catch (Throwable t) {
-                            logMessage("failed to inspect scenario card package: " + t);
+                            diagnostics.error("runtime", "inspect_scenario_card_package", t);
                         }
                         return result;
                     });
@@ -1452,7 +1439,7 @@ public final class HookEntry extends XposedModule {
         try {
             removePreferenceMethod.invoke(fragment, key);
         } catch (Throwable t) {
-            logMessage("failed to remove preference " + key + ": " + t);
+            diagnostics.error("runtime", "remove_preference", t);
         }
     }
 
@@ -1470,7 +1457,7 @@ public final class HookEntry extends XposedModule {
                 return snapshot.isEnabled(feature);
             });
         } catch (Throwable t) {
-            logMessage("failed to filter toolbox items: " + t);
+            diagnostics.error("runtime", "filter_toolbox_items", t);
             return null;
         }
     }
@@ -1530,7 +1517,7 @@ public final class HookEntry extends XposedModule {
                         && Integer.valueOf(INTENT_RECOMMEND_TITLE_RES_ID).equals(
                         getTextResource.invoke(item)));
         } catch (Throwable t) {
-            logMessage("failed to filter pure-mode function items: " + t);
+            diagnostics.error("runtime", "filter_pure_mode_items", t);
             return null;
         }
     }
@@ -1611,7 +1598,7 @@ public final class HookEntry extends XposedModule {
             }
             return filteredArray;
         } catch (Throwable t) {
-            logMessage("failed to filter scenario recommendation results: " + t);
+            diagnostics.error("runtime", "filter_scenario_results", t);
             return Array.newInstance(resultClass, 0);
         }
     }
@@ -1623,7 +1610,7 @@ public final class HookEntry extends XposedModule {
         try {
             return isBlockedToolboxFunction(getMenuFunctionMethod.invoke(menuItem));
         } catch (Throwable t) {
-            logMessage("failed to inspect toolbox click: " + t);
+            diagnostics.error("runtime", "inspect_toolbox_click", t);
             return false;
         }
     }
@@ -1672,7 +1659,7 @@ public final class HookEntry extends XposedModule {
                 iterator.remove();
             }
         } catch (Throwable t) {
-            logMessage("failed to filter settings search results: " + t);
+            diagnostics.error("runtime", "filter_settings_search", t);
         }
     }
 
@@ -1890,8 +1877,7 @@ public final class HookEntry extends XposedModule {
     }
 
     private void finishTrackedFeedbackActivities() {
-        Handler handler = new Handler(Looper.getMainLooper());
-        if (!handler.post(() -> {
+        if (!uiHandler.post(() -> {
             FeatureSnapshot current = featureSnapshot.get();
             if (!current.isSchemaValid()
                     || !current.isEnabled(HookFeature.FEEDBACK_BLOCK)) {
@@ -1907,7 +1893,7 @@ public final class HookEntry extends XposedModule {
                 }
             }
         })) {
-            logMessage("failed to schedule feedback activity cleanup");
+            diagnostics.error("runtime", "schedule_feedback_cleanup", null);
         }
     }
 
@@ -1946,7 +1932,7 @@ public final class HookEntry extends XposedModule {
             pendingBackupField.setBoolean(null, false);
             pendingRecoveryField.setBoolean(null, false);
         } catch (Throwable t) {
-            logMessage("failed to clear pending cloud actions: " + t);
+            diagnostics.error("runtime", "clear_pending_cloud_actions", t);
         }
     }
 
@@ -1980,7 +1966,7 @@ public final class HookEntry extends XposedModule {
                 }
             }
         } catch (Throwable t) {
-            logMessage("failed to update dictionary settings label: " + t);
+            diagnostics.error("runtime", "update_dictionary_label", t);
         }
 
         try {
@@ -2000,7 +1986,7 @@ public final class HookEntry extends XposedModule {
                 }
             }
         } catch (Throwable t) {
-            logMessage("failed to update general settings summary: " + t);
+            diagnostics.error("runtime", "update_general_summary", t);
         }
     }
 
@@ -2058,7 +2044,7 @@ public final class HookEntry extends XposedModule {
                 }
             }
         } catch (Throwable t) {
-            logMessage("failed to remove preference category for " + key + ": " + t);
+            diagnostics.error("runtime", "remove_preference_category", t);
         }
 
         removeHostPreference(fragment, key, removePreferenceMethod);
@@ -2084,7 +2070,7 @@ public final class HookEntry extends XposedModule {
                 notifyHierarchyChangedMethod.invoke(preference);
             }
         } catch (Throwable t) {
-            logMessage("failed to hide cloud input preference: " + t);
+            diagnostics.error("runtime", "hide_cloud_input_preference", t);
         }
     }
 
@@ -2181,6 +2167,22 @@ public final class HookEntry extends XposedModule {
                         int mask = shopTabCleanupMask();
                         Object fragment = chain.getArg(0);
                         Object originalMenuItems = chain.getArg(1);
+                        if (mask == 0 && fragment != null) {
+                            // Keep a marker for live 0 -> nonzero changes, without decoding
+                            // or copying host tabs that are passed through unchanged.
+                            ShopTabState previous = shopTabStates.put(fragment, ShopTabState.UNFILTERED);
+                            Object result;
+                            try {
+                                result = chain.proceed();
+                            } catch (Throwable failure) {
+                                restoreShopTabState(fragment, previous);
+                                throw failure;
+                            }
+                            if (shouldRestoreShopBottomNav(previous, originalMenuItems)) {
+                                restoreShopBottomNav(fragment, shopBindingField, bottomNavField);
+                            }
+                            return result;
+                        }
                         FilteredShopTabs filteredTabs = filterShopTabs(
                                 fragment,
                                 originalMenuItems,
@@ -2210,7 +2212,7 @@ public final class HookEntry extends XposedModule {
                             return result;
                         }
 
-                        if (mask != 0 && !prepareShopBottomNavSelection(
+                        if (!prepareShopBottomNavSelection(
                                 fragment,
                                 shopBindingField,
                                 bottomNavField,
@@ -2239,16 +2241,12 @@ public final class HookEntry extends XposedModule {
                         ShopTabState previous = shopTabStates.put(fragment, state);
                         Object result;
                         try {
-                            result = mask == 0
-                                    ? chain.proceed()
-                                    : chain.proceed(
-                                            new Object[] { fragment, filteredTabs.menuItems }
-                                    );
+                            result = chain.proceed(new Object[] { fragment, filteredTabs.menuItems });
                         } catch (Throwable t) {
                             restoreShopTabState(fragment, previous);
                             throw t;
                         }
-                        if (mask != 0 && filteredTabs.menuItems.size() == 1) {
+                        if (filteredTabs.menuItems.size() == 1) {
                             try {
                                 selectTabMethod.invoke(
                                         fragment,
@@ -2256,7 +2254,7 @@ public final class HookEntry extends XposedModule {
                                         requestedSubTabMethod.invoke(fragment)
                                 );
                             } catch (Throwable t) {
-                                logMessage("failed to select the only visible shop tab: " + t);
+                                diagnostics.error("runtime", "select_only_shop_tab", t);
                             }
                         }
                         if (previous != null
@@ -2404,6 +2402,8 @@ public final class HookEntry extends XposedModule {
         installEmotionStoreEntryHook(
                 classLoader, "com.baidu.xh9", "h0", "d", "l", VIEW_ID_EMOTION_SHOP
         );
+        installEmotionStoreBadgeHook(classLoader, "com.baidu.eh9", "k");
+        installEmotionStoreBadgeHook(classLoader, "com.baidu.xh9", "l");
         safe("emotion store asynchronous content cleanup", () -> {
             Class<?> panelClass = findClass(classLoader, "com.baidu.xh9");
             Field rootField = findField(panelClass, "d", android.widget.RelativeLayout.class);
@@ -2414,20 +2414,37 @@ public final class HookEntry extends XposedModule {
                     .intercept(chain -> {
                         Object result = chain.proceed();
                         View root = (View) rootField.get(chain.getThisObject());
-                        View entry = root == null ? null : root.findViewById(VIEW_ID_EMOTION_SHOP);
-                        synchronized (emotionStoreEntries) {
-                            WeakReference<EmotionStoreEntryState> reference = emotionStoreEntries.get(entry);
-                            EmotionStoreEntryState state = reference == null ? null : reference.get();
+                        if (root != null) {
+                            EmotionStoreEntryState state = captureEmotionStoreEntry(
+                                    root, null, VIEW_ID_EMOTION_SHOP);
                             if (state != null) {
                                 state.captureHostVisibility();
-                                if (enabled(HookFeature.EMOTION_SHOP_CLEANUP)) {
-                                    state.apply(true);
-                                }
+                                state.apply(enabled(HookFeature.EMOTION_SHOP_CLEANUP));
                             }
                         }
                         return result;
                     });
             }
+        });
+    }
+
+    private void installEmotionStoreBadgeHook(ClassLoader classLoader, String className, String entryName) {
+        safe("emotion store badge " + className, () -> {
+            Class<?> panelClass = findClass(classLoader, className);
+            Field rootField = findField(panelClass, "d", RelativeLayout.class);
+            Field entryField = findField(panelClass, entryName, ImageView.class);
+            // The host adds the NEW badge after constructing the store button.
+            hook(findMethod(panelClass, "k", void.class))
+                    .setExceptionMode(ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Object result = chain.proceed();
+                        View root = (View) rootField.get(chain.getThisObject());
+                        if (root != null) {
+                            registerEmotionStoreEntry(root,
+                                    (View) entryField.get(chain.getThisObject()), VIEW_ID_EMOTION_SHOP);
+                        }
+                        return result;
+                    });
         });
     }
 
@@ -2461,20 +2478,6 @@ public final class HookEntry extends XposedModule {
                         return result;
                     });
         });
-    }
-
-    private void registerVisibleDoutuTabs(View root) {
-        if (root instanceof TextView && "\u6597\u56fe".contentEquals(((TextView) root).getText())) {
-            registerDoutuTab((TextView) root);
-            return;
-        }
-        if (!(root instanceof ViewGroup)) {
-            return;
-        }
-        ViewGroup group = (ViewGroup) root;
-        for (int index = 0; index < group.getChildCount(); index++) {
-            registerVisibleDoutuTabs(group.getChildAt(index));
-        }
     }
 
     private void registerDoutuTab(TextView doutuTab) {
@@ -2541,10 +2544,10 @@ public final class HookEntry extends XposedModule {
     private void synchronizeDoutuTabs() {
         try {
             if (!doutuSync.request()) {
-                logMessage("failed to schedule doutu tab sync");
+                diagnostics.error("runtime", "schedule_doutu_tab_sync", null);
             }
         } catch (Throwable error) {
-            logMessage("failed to schedule doutu tab sync: " + error);
+            diagnostics.error("runtime", "schedule_doutu_tab_sync", error);
         }
     }
 
@@ -2552,7 +2555,7 @@ public final class HookEntry extends XposedModule {
         try {
             update.run();
         } catch (Throwable error) {
-            logMessage("failed to execute " + name + ": " + error);
+            diagnostics.error("runtime", name, error);
         }
     }
 
@@ -2566,7 +2569,7 @@ public final class HookEntry extends XposedModule {
             try {
                 captureDoutuTab(tab);
             } catch (Throwable error) {
-                logMessage("failed to capture doutu tab: " + error);
+                diagnostics.error("runtime", "capture_doutu_tab", error);
             }
         }
         boolean hide = enabled(HookFeature.EMOTION_SHOP_CLEANUP);
@@ -2593,14 +2596,14 @@ public final class HookEntry extends XposedModule {
                     if (!removed) {
                         iterator.remove();
                     }
-                    logMessage("failed to update doutu tab: " + error);
+                    diagnostics.error("runtime", "update_doutu_tab", error);
                     if (state != null) {
                         try {
                             state.apply(false);
                             removeOwnedState(state.parent == null ? state.tabCell : state.parent,
                                     TAG_DOUTU_TAB_STATES, state);
                         } catch (Throwable restoreError) {
-                            logMessage("failed to restore retired doutu tab: " + restoreError);
+                            diagnostics.error("runtime", "restore_retired_doutu_tab", restoreError);
                         }
                     }
                 }
@@ -2658,8 +2661,29 @@ public final class HookEntry extends XposedModule {
     }
 
     private void registerEmotionStoreEntry(View root, View entry, int storeViewId) {
-        pendingEmotionEntries.put(root, new PendingEmotionEntry(entry, storeViewId));
-        synchronizeEmotionStoreEntries();
+        if (Looper.myLooper() == uiHandler.getLooper()) {
+            // A normal Handler.post can run after the first traversal's sync barrier.
+            // Capture before hiding, while the host's construction call is still on the stack.
+            EmotionStoreEntryState state = null;
+            try {
+                state = captureEmotionStoreEntry(root, entry, storeViewId);
+                if (state != null) {
+                    state.apply(enabled(HookFeature.EMOTION_SHOP_CLEANUP));
+                }
+            } catch (Throwable failure) {
+                diagnostics.error("runtime", "apply_constructed_emotion_store_entry", failure);
+                if (state != null) {
+                    try {
+                        state.apply(false);
+                    } catch (Throwable restoreFailure) {
+                        diagnostics.error("runtime", "restore_constructed_emotion_store_entry", restoreFailure);
+                    }
+                }
+            }
+        } else {
+            pendingEmotionEntries.put(root, new PendingEmotionEntry(entry, storeViewId));
+            synchronizeEmotionStoreEntries();
+        }
     }
 
     private static final class PendingEmotionEntry {
@@ -2672,17 +2696,17 @@ public final class HookEntry extends XposedModule {
         }
     }
 
-    private void captureEmotionStoreEntry(View root, PendingEmotionEntry pending) {
-        // Resolve after the host has finished its complete construction stack.
-        View candidate = root.findViewById(pending.storeViewId);
+    private EmotionStoreEntryState captureEmotionStoreEntry(View root, View suppliedEntry, int storeViewId) {
+        // Resolve the current host entry; never retain a replaced view as its substitute.
+        View candidate = root.findViewById(storeViewId);
         if (candidate == null) {
-            candidate = pending.entry.get();
+            candidate = suppliedEntry;
         }
         synchronized (emotionStoreEntries) {
             List<EmotionStoreEntryState> ownedStates = viewOwnedStates(
                     root, TAG_EMOTION_STORE_STATES, EmotionStoreEntryState.class);
             if (ownedStates == null) {
-                return;
+                return null;
             }
             ownedStates.removeIf(owned -> {
                 if (owned.isCurrent()) {
@@ -2692,7 +2716,7 @@ public final class HookEntry extends XposedModule {
                 return true;
             });
             if (candidate == null) {
-                return;
+                return null;
             }
             WeakReference<EmotionStoreEntryState> reference = emotionStoreEntries.get(candidate);
             EmotionStoreEntryState state = reference == null ? null : reference.get();
@@ -2711,23 +2735,25 @@ public final class HookEntry extends XposedModule {
                 if (state == null) {
                     state = EmotionStoreEntryState.capture(root, candidate);
                     if (!state.isCurrent()) {
-                        return;
+                        return null;
                     }
                     // A module-removed LinearLayout entry remains owned until OFF or host replacement.
                     ownedStates.add(state);
                 }
                 emotionStoreEntries.put(candidate, new WeakReference<>(state));
             }
+            state.captureAddedCompanions();
+            return state;
         }
     }
 
     private void synchronizeEmotionStoreEntries() {
         try {
             if (!emotionSync.request()) {
-                logMessage("failed to schedule emotion store entry sync");
+                diagnostics.error("runtime", "schedule_emotion_entry_sync", null);
             }
         } catch (Throwable error) {
-            logMessage("failed to schedule emotion store entry sync: " + error);
+            diagnostics.error("runtime", "schedule_emotion_entry_sync", error);
         }
     }
 
@@ -2739,9 +2765,10 @@ public final class HookEntry extends XposedModule {
         }
         for (Map.Entry<View, PendingEmotionEntry> entry : pending.entrySet()) {
             try {
-                captureEmotionStoreEntry(entry.getKey(), entry.getValue());
+                PendingEmotionEntry item = entry.getValue();
+                captureEmotionStoreEntry(entry.getKey(), item.entry.get(), item.storeViewId);
             } catch (Throwable error) {
-                logMessage("failed to capture emotion store entry: " + error);
+                diagnostics.error("runtime", "capture_emotion_entry", error);
             }
         }
         boolean hide = enabled(HookFeature.EMOTION_SHOP_CLEANUP);
@@ -2768,13 +2795,13 @@ public final class HookEntry extends XposedModule {
                     if (!removed) {
                         iterator.remove();
                     }
-                    logMessage("failed to update emotion store entry: " + error);
+                    diagnostics.error("runtime", "update_emotion_entry", error);
                     if (state != null) {
                         try {
                             state.apply(false);
                             removeOwnedState(state.root, TAG_EMOTION_STORE_STATES, state);
                         } catch (Throwable restoreError) {
-                            logMessage("failed to restore retired emotion store entry: " + restoreError);
+                            diagnostics.error("runtime", "restore_retired_emotion_entry", restoreError);
                         }
                     }
                 }
@@ -2893,7 +2920,7 @@ public final class HookEntry extends XposedModule {
                 }
             } catch (Throwable t) {
                 customLogoCache.recordFailure(key, now);
-                logMessage("failed to load custom keyboard logo: " + t);
+                diagnostics.error("runtime", "load_custom_keyboard_logo", t);
                 return null;
             } finally {
                 if (source != null && !source.isRecycled()) {
@@ -2978,7 +3005,7 @@ public final class HookEntry extends XposedModule {
                 }
             }
         } catch (Throwable t) {
-            logMessage("failed to remove my-center emotion item: " + t);
+            diagnostics.error("runtime", "remove_my_center_emotion_item", t);
         }
         return null;
     }
@@ -3002,7 +3029,7 @@ public final class HookEntry extends XposedModule {
                 items.add(Math.min(removed.index, items.size()), removed.item);
             }
         } catch (Throwable t) {
-            logMessage("failed to restore my-center emotion item: " + t);
+            diagnostics.error("runtime", "restore_my_center_emotion_item", t);
         }
     }
 
@@ -3041,7 +3068,7 @@ public final class HookEntry extends XposedModule {
                     new ShopTabState(visibleTags, mask)
             );
         } catch (Throwable t) {
-            logMessage("failed to filter shop tabs: " + t);
+            diagnostics.error("runtime", "filter_shop_tabs", t);
             return null;
         }
     }
@@ -3126,7 +3153,7 @@ public final class HookEntry extends XposedModule {
             }
             return true;
         } catch (Throwable t) {
-            logMessage("failed to prepare shop bottom navigation: " + t);
+            diagnostics.error("runtime", "prepare_shop_navigation", t);
             return false;
         }
     }
@@ -3143,7 +3170,7 @@ public final class HookEntry extends XposedModule {
             Object viewModel = getViewModelMethod.invoke(fragment);
             refreshTabsMethod.invoke(viewModel);
         } catch (Throwable t) {
-            logMessage("failed to refresh shop tabs after settings change: " + t);
+            diagnostics.error("runtime", "refresh_shop_tabs", t);
         }
     }
 
@@ -3162,7 +3189,7 @@ public final class HookEntry extends XposedModule {
                 ((View) value).setVisibility(View.VISIBLE);
             }
         } catch (Throwable t) {
-            logMessage("failed to restore shop bottom navigation: " + t);
+            diagnostics.error("runtime", "restore_shop_navigation", t);
         }
     }
 
@@ -3570,7 +3597,7 @@ public final class HookEntry extends XposedModule {
         try {
             callback.invoke(target, args);
         } catch (Throwable t) {
-            logMessage("disabled capability callback failed: " + t);
+            diagnostics.error("runtime", "disabled_capability_callback", t);
         }
     }
 
@@ -3578,9 +3605,8 @@ public final class HookEntry extends XposedModule {
         if (target == null) {
             return;
         }
-        Handler handler = new Handler(Looper.getMainLooper());
-        if (!handler.post(() -> invokeCallback(callback, target, args))) {
-            logMessage("failed to schedule disabled capability callback");
+        if (!uiHandler.post(() -> invokeCallback(callback, target, args))) {
+            diagnostics.error("runtime", "schedule_disabled_capability_callback", null);
         }
     }
 
@@ -3683,10 +3709,6 @@ public final class HookEntry extends XposedModule {
 
     private void safe(String name, HookInstaller installer) {
         diagnostics.installGroup(name, installer::install);
-    }
-
-    private void logMessage(String message) {
-        diagnostics.legacy(message);
     }
 
     private interface HookInstaller {
@@ -3852,6 +3874,34 @@ public final class HookEntry extends XposedModule {
             }
         }
 
+        void captureAddedCompanions() {
+            if (!(parent instanceof RelativeLayout)) {
+                return;
+            }
+            for (int index = 0; index < parent.getChildCount(); index++) {
+                View child = parent.getChildAt(index);
+                if (child == entry || !(child.getLayoutParams() instanceof RelativeLayout.LayoutParams)) {
+                    continue;
+                }
+                RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) child.getLayoutParams();
+                // eh9.k anchors only the store's NEW badge to both edges of the entry.
+                if (params.getRule(RelativeLayout.ALIGN_LEFT) != entry.getId()
+                        || params.getRule(RelativeLayout.ALIGN_TOP) != entry.getId()) {
+                    continue;
+                }
+                boolean tracked = false;
+                for (RelativeChildState state : affectedChildren) {
+                    if (state.child == child) {
+                        tracked = true;
+                        break;
+                    }
+                }
+                if (!tracked) {
+                    affectedChildren.add(new RelativeChildState(child, false, false, false, true, false));
+                }
+            }
+        }
+
         boolean isCurrent() {
             if (parent == null || !belongsToRoot(parent)) {
                 return false;
@@ -3941,6 +3991,7 @@ public final class HookEntry extends XposedModule {
         private final boolean rightOfEntry;
         private final boolean reduceLeftMargin;
         private final boolean hideDivider;
+        private final boolean hostUpdatesVisibility;
         private final int entryId;
         private int visibility;
         private int leftRule;
@@ -3959,11 +4010,19 @@ public final class HookEntry extends XposedModule {
                 boolean reduceLeftMargin,
                 boolean hideDivider
         ) {
+            this(child, leftOfEntry, rightOfEntry, reduceLeftMargin, hideDivider, hideDivider);
+        }
+
+        private RelativeChildState(
+                View child, boolean leftOfEntry, boolean rightOfEntry,
+                boolean reduceLeftMargin, boolean hideDivider, boolean hostUpdatesVisibility
+        ) {
             this.child = child;
             this.leftOfEntry = leftOfEntry;
             this.rightOfEntry = rightOfEntry;
             this.reduceLeftMargin = reduceLeftMargin;
             this.hideDivider = hideDivider;
+            this.hostUpdatesVisibility = hostUpdatesVisibility;
             this.visibility = child.getVisibility();
             RelativeLayout.LayoutParams params = (RelativeLayout.LayoutParams) child.getLayoutParams();
             this.leftRule = params.getRule(EmotionStoreEntryState.LEFT_OF);
@@ -3973,7 +4032,7 @@ public final class HookEntry extends XposedModule {
         }
 
         void captureHostVisibility() {
-            if (hideDivider) {
+            if (hostUpdatesVisibility) {
                 visibility = child.getVisibility();
             }
         }
@@ -4036,7 +4095,7 @@ public final class HookEntry extends XposedModule {
                 rightRuleChanged = false;
                 leftMarginChanged = false;
             }
-            // The host owns loading/content visibility; only the divider is hidden here.
+            // The host owns content visibility; only the divider and store badge are hidden here.
             if (hideDivider && (hide || dividerHidden)) {
                 if (hide && !dividerHidden) {
                     visibility = child.getVisibility();
@@ -4054,13 +4113,14 @@ public final class HookEntry extends XposedModule {
     }
 
     private static final class ShopTabState {
+        private static final ShopTabState UNFILTERED = new ShopTabState(Collections.emptyList(), 0);
         private final List<String> tags;
         private final String firstTag;
         private final int appliedMask;
 
         private ShopTabState(List<String> tags, int appliedMask) {
             this.tags = tags;
-            this.firstTag = selectShopFallbackTag(tags);
+            this.firstTag = appliedMask == 0 ? null : selectShopFallbackTag(tags);
             this.appliedMask = appliedMask;
         }
     }
@@ -4085,50 +4145,7 @@ public final class HookEntry extends XposedModule {
         }
     }
 
-    private static final class HookProfile {
-        private final String versionName;
-        private final String configClassName;
-        private final String panelClassName;
-        private final String pasteClassName;
-        private final String recordFilterClassName;
-
-        private HookProfile(
-                String versionName,
-                String configClassName,
-                String panelClassName,
-                String pasteClassName,
-                String recordFilterClassName
-        ) {
-            this.versionName = versionName;
-            this.configClassName = configClassName;
-            this.panelClassName = panelClassName;
-            this.pasteClassName = pasteClassName;
-            this.recordFilterClassName = recordFilterClassName;
-        }
-
-        private HookTargets resolve(ClassLoader classLoader)
-                throws ClassNotFoundException, NoSuchFieldException, NoSuchMethodException {
-            Class<?> configClass = findClass(classLoader, configClassName);
-            Class<?> panelClass = findClass(classLoader, panelClassName);
-            Class<?> pasteClass = findClass(classLoader, pasteClassName);
-            Class<?> recordFilterClass = findClass(classLoader, recordFilterClassName);
-
-            return new HookTargets(
-                    this,
-                    findField(configClass, "a", int.class),
-                    findMethod(configClass, "a", int.class),
-                    findMethod(configClass, "d", void.class),
-                    findMethod(configClass, "e", void.class, int.class),
-                    findField(panelClass, "n", TextView.class),
-                    findMethod(panelClass, "O", void.class, List.class),
-                    findMethod(pasteClass, "r", String.class, String.class),
-                    findMethod(recordFilterClass, "q", void.class, List.class)
-            );
-        }
-    }
-
     private static final class HookTargets {
-        private final HookProfile profile;
         private final Field clipCountField;
         private final Method getClipCountMethod;
         private final Method loadConfigMethod;
@@ -4139,7 +4156,6 @@ public final class HookEntry extends XposedModule {
         private final Method recordLengthFilterMethod;
 
         private HookTargets(
-                HookProfile profile,
                 Field clipCountField,
                 Method getClipCountMethod,
                 Method loadConfigMethod,
@@ -4149,7 +4165,6 @@ public final class HookEntry extends XposedModule {
                 Method pasteTruncateMethod,
                 Method recordLengthFilterMethod
         ) {
-            this.profile = profile;
             this.clipCountField = clipCountField;
             this.getClipCountMethod = getClipCountMethod;
             this.loadConfigMethod = loadConfigMethod;

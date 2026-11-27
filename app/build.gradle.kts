@@ -49,8 +49,8 @@ android {
         applicationId = "dev.ByeDu"
         minSdk = 27
         targetSdk = 36
-        versionCode = 16
-        versionName = "0.8.4"
+        versionCode = 18
+        versionName = "0.8.6"
     }
 
     buildTypes {

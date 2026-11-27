@@ -1,11 +1,9 @@
 package dev.ByeDu;
 
-import android.content.SharedPreferences;
 import android.os.Bundle;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.Set;
 
 /** Immutable, fail-closed view of a RemotePreferences snapshot. */
 public final class FeatureSnapshot {
@@ -18,10 +16,6 @@ public final class FeatureSnapshot {
 
     public static FeatureSnapshot disabled() {
         return DISABLED;
-    }
-
-    public static FeatureSnapshot from(SharedPreferences preferences) {
-        return preferences == null ? DISABLED : fromValues(preferences.getAll());
     }
 
     static FeatureSnapshot fromValues(Map<String, ?> values) {
@@ -68,20 +62,12 @@ public final class FeatureSnapshot {
         return configuration.isValid();
     }
 
-    public long generation() {
-        return configuration.generation();
-    }
-
     public long revision() {
         return configuration.revision();
     }
 
     public boolean isEnabled(HookFeature feature) {
         return configuration.isEnabled(feature);
-    }
-
-    public Set<HookFeature> enabledFeatures() {
-        return configuration.enabledFeatures();
     }
 
     @Override

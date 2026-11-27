@@ -23,16 +23,34 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Executor;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /** Builds module controls with the host's own COUI preference classes. */
 final class HostSettingsUi {
-    private static final Executor SETTINGS_WRITES = Executors.newSingleThreadExecutor(task -> {
-        Thread thread = new Thread(task, "ByeDu-settings");
-        thread.setDaemon(true);
-        return thread;
-    });
+    // Provider IPC may block; keep one request in flight and one retryable request queued.
+    private static final int SETTINGS_WRITE_QUEUE_CAPACITY = 1;
+    private static final Executor SETTINGS_WRITES = createSettingsExecutor();
+
+    private static Executor createSettingsExecutor() {
+        ThreadPoolExecutor executor = new ThreadPoolExecutor(
+            1,
+            1,
+            30L,
+            TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(SETTINGS_WRITE_QUEUE_CAPACITY),
+            task -> {
+                Thread thread = new Thread(task, "ByeDu-settings");
+                thread.setDaemon(true);
+                return thread;
+            },
+            new ThreadPoolExecutor.AbortPolicy()
+        );
+        executor.allowCoreThreadTimeOut(true);
+        return executor;
+    }
     static final String ACTION = "dev.ByeDu.action.HOOK_SETTINGS";
     static final String EXTRA_PAGE = "dev.ByeDu.extra.PAGE";
     static final String EXTRA_SCHEMA = "dev.ByeDu.extra.SCHEMA";
@@ -104,15 +122,10 @@ final class HostSettingsUi {
     };
 
     interface FeatureAccess {
-        boolean isEnabled(HookFeature feature);
 
         FeatureSnapshot snapshot();
 
         boolean writeFlags(Context context, Map<HookFeature, Boolean> flags);
-    }
-
-    interface Logger {
-        void log(String message);
     }
 
     private interface ClickAction {
@@ -124,7 +137,7 @@ final class HostSettingsUi {
     }
 
     private final FeatureAccess featureAccess;
-    private final Logger logger;
+    private final ModuleDiagnostics diagnostics;
     private final ClassLoader hostClassLoader;
     private final Class<?> preferenceClass;
     private final Class<?> preferenceScreenClass;
@@ -157,7 +170,7 @@ final class HostSettingsUi {
 
     private HostSettingsUi(
             FeatureAccess featureAccess,
-            Logger logger,
+            ModuleDiagnostics diagnostics,
             ClassLoader hostClassLoader,
             Class<?> preferenceClass,
             Class<?> preferenceScreenClass,
@@ -185,7 +198,7 @@ final class HostSettingsUi {
             Method setEnabledMethod
     ) {
         this.featureAccess = featureAccess;
-        this.logger = logger;
+        this.diagnostics = diagnostics;
         this.hostClassLoader = hostClassLoader;
         this.preferenceClass = preferenceClass;
         this.preferenceScreenClass = preferenceScreenClass;
@@ -216,7 +229,7 @@ final class HostSettingsUi {
     static HostSettingsUi resolve(
             ClassLoader classLoader,
             FeatureAccess featureAccess,
-            Logger logger
+            ModuleDiagnostics diagnostics
     ) throws ReflectiveOperationException {
         Class<?> fragmentClass = findClass(classLoader, "androidx.fragment.app.Fragment");
         Class<?> fragmentActivityClass = findClass(
@@ -261,7 +274,7 @@ final class HostSettingsUi {
 
         return new HostSettingsUi(
                 featureAccess,
-                logger,
+                diagnostics,
                 classLoader,
                 preferenceClass,
                 preferenceScreenClass,
@@ -270,16 +283,16 @@ final class HostSettingsUi {
                 findConstructor(jumpPreferenceClass, Context.class),
                 findConstructor(switchPreferenceClass, Context.class),
                 findConstructor(categoryClass, Context.class, AttributeSet.class),
-                findOptionalIntField(categoryClass, "w0", logger),
+                findOptionalIntField(categoryClass, "w0", diagnostics),
                 findOptionalMethod(
                         categoryClass,
                         "z0",
                         void.class,
-                        logger,
+                        diagnostics,
                         preferenceViewHolderClass
                 ),
-                findOptionalMethod(preferenceClass, "P", String.class, logger),
-                findOptionalPublicField(preferenceViewHolderClass, "itemView", View.class, logger),
+                findOptionalMethod(preferenceClass, "P", String.class, diagnostics),
+                findOptionalPublicField(preferenceViewHolderClass, "itemView", View.class, diagnostics),
                 findMethod(fragmentClass, "getActivity", fragmentActivityClass),
                 findMethod(preferenceFragmentClass, "D", preferenceScreenClass),
                 findMethod(
@@ -338,7 +351,7 @@ final class HostSettingsUi {
             }));
             add(screen, entry);
         } catch (Throwable t) {
-            logger.log("host settings entry injection failed: " + t);
+            diagnostics.error("settings", "inject_root_entry", t);
         }
     }
 
@@ -369,7 +382,7 @@ final class HostSettingsUi {
             }
             return true;
         } catch (Throwable t) {
-            logger.log("host settings page population failed: " + t);
+            diagnostics.error("settings", "populate_page", t);
             if (activity != null && markedPage(activity) != null) {
                 activity.finish();
                 return true;
@@ -542,7 +555,7 @@ final class HostSettingsUi {
                 try {
                     committed = featureAccess.writeFlags(context, requested);
                 } catch (Throwable failure) {
-                    logger.log("settings background submission failed: " + failure);
+                    diagnostics.error("settings", "background_submission", failure);
                     committed = false;
                 }
                 final boolean success = committed;
@@ -550,16 +563,16 @@ final class HostSettingsUi {
                     try {
                         finishSubmission(pending, token, success);
                     } catch (Throwable failure) {
-                        logger.log("settings result handling failed: " + failure);
+                        diagnostics.error("settings", "handle_submission_result", failure);
                     }
                 })) {
-                    logger.log("settings result dispatch failed");
+                    diagnostics.error("settings", "dispatch_submission_result", null);
                 }
             });
         } catch (Throwable failure) {
             page.session.complete(token, true);
             restoreSubmission(page, false);
-            logger.log("settings submission scheduling failed: " + failure);
+            diagnostics.error("settings", "schedule_submission", failure);
         }
     }
 
@@ -591,24 +604,22 @@ final class HostSettingsUi {
             }
             setCheckedMethod.invoke(page.batchSwitch, allEnabled(page.features, page.confirmed));
         } catch (Throwable failure) {
-            logger.log("settings confirmed state refresh failed: " + failure);
+            diagnostics.error("settings", "refresh_confirmed_state", failure);
         } finally {
             page.applying = false;
             try {
                 setSubmissionEnabled(page, true);
             } catch (Throwable failure) {
-                logger.log("settings controls restoration failed: " + failure);
+                diagnostics.error("settings", "restore_controls", failure);
             }
         }
     }
 
     private void setSubmissionEnabled(PageSubmission page, boolean enabled)
             throws ReflectiveOperationException {
-        List<Object> controls = new ArrayList<>(page.childSwitches.size() + 1);
-        controls.add(page.batchSwitch);
-        controls.addAll(page.childSwitches);
         ReflectiveOperationException firstFailure = null;
-        for (Object control : controls) {
+        for (int index = -1; index < page.childSwitches.size(); index++) {
+            Object control = index < 0 ? page.batchSwitch : page.childSwitches.get(index);
             try {
                 setEnabledMethod.invoke(control, enabled);
             } catch (ReflectiveOperationException failure) {
@@ -752,7 +763,7 @@ final class HostSettingsUi {
             bridge.putExtra(HookSettingsContract.EXTRA_DESTINATION, pendingDestination);
             activity.startActivityForResult(bridge, BRIDGE_REQUEST_CODE);
         } catch (Throwable t) {
-            logger.log("host settings navigation failed: " + t);
+            diagnostics.error("settings", "navigate_page", t);
         }
     }
 
@@ -922,7 +933,7 @@ final class HostSettingsUi {
         try {
             categoryTopMarginTypeField.setInt(category, 2);
         } catch (Throwable t) {
-            logOptionalStyleFailure(logger, "host first category style failed: ", t);
+            diagnostics.error("settings", "apply_first_category_style", t);
         }
     }
 
@@ -931,7 +942,7 @@ final class HostSettingsUi {
             return;
         }
         compactStyleFailureLogged = true;
-        logOptionalStyleFailure(logger, "host compact category style failed: ", error);
+        diagnostics.error("settings", "compact_category_style", error);
     }
 
     private static Class<?> findClass(ClassLoader classLoader, String name)
@@ -946,7 +957,7 @@ final class HostSettingsUi {
         return constructor;
     }
 
-    private static Field findOptionalIntField(Class<?> type, String name, Logger logger) {
+    private static Field findOptionalIntField(Class<?> type, String name, ModuleDiagnostics diagnostics) {
         try {
             Field field = type.getDeclaredField(name);
             if (!int.class.equals(field.getType())) {
@@ -955,7 +966,7 @@ final class HostSettingsUi {
             field.setAccessible(true);
             return field;
         } catch (Throwable t) {
-            logOptionalStyleFailure(logger, "host first category style unavailable: ", t);
+            diagnostics.warning("settings", "first_category_style_unavailable", t);
             return null;
         }
     }
@@ -964,13 +975,13 @@ final class HostSettingsUi {
             Class<?> type,
             String name,
             Class<?> returnType,
-            Logger logger,
+            ModuleDiagnostics diagnostics,
             Class<?>... parameters
     ) {
         try {
             return findMethod(type, name, returnType, parameters);
         } catch (Throwable t) {
-            logOptionalStyleFailure(logger, "host compact category method unavailable: ", t);
+            diagnostics.warning("settings", "compact_category_method_unavailable", t);
             return null;
         }
     }
@@ -979,7 +990,7 @@ final class HostSettingsUi {
             Class<?> type,
             String name,
             Class<?> fieldType,
-            Logger logger
+            ModuleDiagnostics diagnostics
     ) {
         try {
             Field field = type.getField(name);
@@ -989,16 +1000,8 @@ final class HostSettingsUi {
             field.setAccessible(true);
             return field;
         } catch (Throwable t) {
-            logOptionalStyleFailure(logger, "host compact category field unavailable: ", t);
+            diagnostics.warning("settings", "compact_category_field_unavailable", t);
             return null;
-        }
-    }
-
-    private static void logOptionalStyleFailure(Logger logger, String prefix, Throwable error) {
-        try {
-            logger.log(prefix + error);
-        } catch (Throwable ignored) {
-            // Optional styling must never affect the settings page.
         }
     }
 

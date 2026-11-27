@@ -8,7 +8,6 @@ import android.os.Build;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 
 /** Shared identity gate for host-originated settings IPC. */
 final class TargetIdentityVerifier {
@@ -82,12 +81,7 @@ final class TargetIdentityVerifier {
 
     private static String sha256(byte[] value) {
         try {
-            byte[] digest = MessageDigest.getInstance("SHA-256").digest(value);
-            StringBuilder result = new StringBuilder(digest.length * 2);
-            for (byte item : digest) {
-                result.append(String.format(Locale.ROOT, "%02X", item & 0xff));
-            }
-            return result.toString();
+            return Hex.upper(MessageDigest.getInstance("SHA-256").digest(value));
         } catch (NoSuchAlgorithmException ignored) {
             return "";
         }

@@ -32,7 +32,7 @@ public final class ModuleDiagnosticsTest {
     }
 
     @Test
-    public void successfulGroupsProduceOnlyOneInitializationSummary() {
+    public void successfulGroupsProduceNoInitializationSummary() {
         List<Event> events = new ArrayList<>();
         ModuleDiagnostics diagnostics = diagnostics(events, new AtomicLong());
         AtomicInteger installed = new AtomicInteger();
@@ -43,10 +43,7 @@ public final class ModuleDiagnosticsTest {
         diagnostics.finishInitialization();
 
         assertEquals(2, installed.get());
-        assertEquals(1, events.size());
-        assertEquals(ModuleDiagnostics.INFO, events.get(0).priority);
-        assertTrue(events.get(0).message.contains("completed_groups=2 incomplete_groups=0"));
-        assertTrue(events.get(0).message.contains("registration_count=untracked"));
+        assertTrue(events.isEmpty());
     }
 
     @Test
@@ -88,7 +85,7 @@ public final class ModuleDiagnosticsTest {
         diagnostics.finishInitialization();
 
         assertEquals(2, installed.get());
-        assertEquals(3, logAttempts.get());
+        assertEquals(2, logAttempts.get());
     }
 
     @Test
@@ -108,6 +105,51 @@ public final class ModuleDiagnosticsTest {
         assertEquals(2, events.size());
         assertTrue(events.get(1).message.endsWith("count=101"));
         assertFalse(events.get(1).message.contains("must never be printed"));
+    }
+
+    @Test
+    public void suppressedFailuresDoNotReadStacksAndPeriodicReportUsesCurrentLocation() {
+        List<Event> events = new ArrayList<>();
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger reads = new AtomicInteger();
+        ModuleDiagnostics diagnostics = diagnostics(events, clock);
+        Throwable failure = new IllegalStateException("private") {
+            @Override
+            public StackTraceElement[] getStackTrace() {
+                reads.incrementAndGet();
+                return super.getStackTrace();
+            }
+        };
+        failure.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement("Host", "first", "Host.java", 1)
+        });
+        for (int i = 0; i < 100; i++) {
+            diagnostics.error("runtime", "filter", failure);
+        }
+        assertEquals(1, reads.get());
+        assertEquals(1, events.size());
+        failure.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement("Host", "latest", "Host.java", 2)
+        });
+        clock.set(ModuleDiagnostics.REPEAT_INTERVAL_MS);
+        diagnostics.error("runtime", "filter", failure);
+        assertEquals(2, reads.get());
+        assertEquals(2, events.size());
+        assertTrue(events.get(1).message.contains("at=Host.latest:2"));
+        assertTrue(events.get(1).message.endsWith("count=101"));
+        assertFalse(events.get(1).message.contains("private"));
+    }
+
+    @Test
+    public void differentCauseTypesRemainDistinctEvents() {
+        List<Event> events = new ArrayList<>();
+        ModuleDiagnostics diagnostics = diagnostics(events, new AtomicLong());
+        diagnostics.error("runtime", "invoke", new InvocationTargetException(new IllegalStateException()));
+        diagnostics.error("runtime", "invoke", new InvocationTargetException(new IllegalArgumentException()));
+        assertEquals(2, diagnostics.issueCount());
+        assertEquals(2, events.size());
+        assertTrue(events.get(0).message.contains("cause=java.lang.IllegalStateException"));
+        assertTrue(events.get(1).message.contains("cause=java.lang.IllegalArgumentException"));
     }
 
     @Test
@@ -163,17 +205,59 @@ public final class ModuleDiagnosticsTest {
     }
 
     @Test
-    public void legacyExceptionMessagesAreRedactedAndLevelsRemainActionable() {
+    public void structuredReportsNeverFormatThrowableTextAndPreserveSeverityAndCount() {
         List<Event> events = new ArrayList<>();
+        AtomicLong clock = new AtomicLong();
+        AtomicInteger textReads = new AtomicInteger();
+        ModuleDiagnostics diagnostics = diagnostics(events, clock);
+        Throwable cause = new TextForbiddenFailure(textReads);
+        cause.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement("Host", "call", "Host.java", 7)
+        });
+        Throwable failure = new TextForbiddenFailure(textReads).initCause(cause);
+        failure.setStackTrace(new StackTraceElement[] {
+                new StackTraceElement("dev.ByeDu.HostSettingsUi", "populateMarkedPage",
+                        "HostSettingsUi.java", 390)
+        });
+
+        diagnostics.warning("settings", "populate_page", failure);
+        diagnostics.error("settings", "populate_page", failure);
+        for (int i = 0; i < 98; i++) {
+            diagnostics.error("settings", "populate_page", failure);
+        }
+        assertEquals(2, events.size());
+        assertEquals(ModuleDiagnostics.WARN, events.get(0).priority);
+        assertEquals(ModuleDiagnostics.ERROR, events.get(1).priority);
+        assertTrue(events.get(1).message.endsWith("count=2"));
+
+        clock.set(ModuleDiagnostics.REPEAT_INTERVAL_MS);
+        diagnostics.error("settings", "populate_page", failure);
+        assertEquals(3, events.size());
+        String message = events.get(2).message;
+        assertTrue(message.startsWith("phase=settings event=populate_page type="));
+        assertTrue(message.contains("cause=dev.ByeDu.ModuleDiagnosticsTest$TextForbiddenFailure"));
+        assertTrue(message.contains("module_at=dev.ByeDu.HostSettingsUi.populateMarkedPage:390"));
+        assertTrue(message.contains("at=Host.call:7"));
+        assertTrue(message.endsWith("count=101"));
+        assertEquals(0, textReads.get());
+    }
+
+    @Test
+    public void structuredWarningsDuringInitializationRemainVisibleInTheSummary() {
+        List<Event> events = new ArrayList<>();
+        AtomicInteger textReads = new AtomicInteger();
         ModuleDiagnostics diagnostics = diagnostics(events, new AtomicLong());
-        diagnostics.legacy("failed to filter: java.lang.IllegalStateException: private clipboard data");
-        diagnostics.legacy("custom keyboard logo resource missing");
+        diagnostics.beginInitialization();
+        diagnostics.warning("settings", "optional_style_unavailable",
+                new TextForbiddenFailure(textReads));
+        diagnostics.finishInitialization();
 
         assertEquals(2, events.size());
-        assertEquals(ModuleDiagnostics.ERROR, events.get(0).priority);
-        assertFalse(events.get(0).message.contains("private clipboard data"));
-        assertTrue(events.get(0).message.contains("java.lang.IllegalStateException"));
+        assertEquals(ModuleDiagnostics.WARN, events.get(0).priority);
+        assertTrue(events.get(0).message.contains("event=optional_style_unavailable type="));
         assertEquals(ModuleDiagnostics.WARN, events.get(1).priority);
+        assertTrue(events.get(1).message.contains("issue_events=1"));
+        assertEquals(0, textReads.get());
     }
 
     @Test
@@ -239,6 +323,32 @@ public final class ModuleDiagnosticsTest {
     private static ModuleDiagnostics diagnostics(List<Event> events, AtomicLong clock) {
         return new ModuleDiagnostics((priority, message) -> events.add(new Event(priority, message)),
                 clock::get);
+    }
+
+    private static final class TextForbiddenFailure extends RuntimeException {
+        private final AtomicInteger textReads;
+
+        TextForbiddenFailure(AtomicInteger textReads) {
+            this.textReads = textReads;
+        }
+
+        @Override
+        public String toString() {
+            textReads.incrementAndGet();
+            throw new AssertionError("Throwable text must not be formatted");
+        }
+
+        @Override
+        public String getMessage() {
+            textReads.incrementAndGet();
+            throw new AssertionError("Throwable message must not be read");
+        }
+
+        @Override
+        public String getLocalizedMessage() {
+            textReads.incrementAndGet();
+            throw new AssertionError("Localized Throwable message must not be read");
+        }
     }
 
     private static final class Event {

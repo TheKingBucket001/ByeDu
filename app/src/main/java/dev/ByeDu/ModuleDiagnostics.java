@@ -6,7 +6,6 @@ import java.util.function.LongSupplier;
 
 /** Bounded process-local diagnostics; logging cannot change a hook's outcome. */
 final class ModuleDiagnostics {
-    static final int INFO = 4;
     static final int WARN = 5;
     static final int ERROR = 6;
     static final int MAX_ISSUES = 64;
@@ -72,59 +71,41 @@ final class ModuleDiagnostics {
             return;
         }
         initializing = false;
-        write(incompleteGroups == 0 && initializationIssues == 0L
-                        && "completed".equals(outcome) ? INFO : WARN,
-                "phase=initialization outcome=" + safeToken(outcome)
-                        + " completed_groups=" + completedGroups
-                        + " incomplete_groups=" + incompleteGroups
-                        + " issue_events=" + initializationIssues
-                        + " registration_count=untracked"
-                        + " partial_registrations_may_remain=" + (incompleteGroups != 0)
-                        + " elapsed_ms=" + Math.max(0L, now() - startedAt)
-                        + " logger_failures=" + sinkFailures);
+        // A healthy host initialization is the normal path and can happen every time the
+        // input-method process is recreated. Keep it out of LSPosed logs; failures already
+        // have their bounded event records, and the summary remains useful for abnormal loads.
+        if (incompleteGroups == 0 && initializationIssues == 0L
+                && "completed".equals(outcome)) {
+            return;
+        }
+        write(WARN, "phase=initialization outcome=" + safeToken(outcome)
+                + " completed_groups=" + completedGroups
+                + " incomplete_groups=" + incompleteGroups
+                + " issue_events=" + initializationIssues
+                + " registration_count=untracked"
+                + " partial_registrations_may_remain=" + (incompleteGroups != 0)
+                + " elapsed_ms=" + Math.max(0L, now() - startedAt)
+                + " logger_failures=" + sinkFailures);
     }
 
     void warning(String phase, String operation) {
         report(WARN, phase, operation, null);
     }
 
+    void warning(String phase, String operation, Throwable failure) {
+        report(WARN, phase, operation, failure);
+    }
+
     void error(String phase, String operation, Throwable failure) {
         report(ERROR, phase, operation, failure);
     }
 
-    /** Legacy callers pass exception text; retain its class, never its message or payload. */
-    void legacy(String message) {
-        try {
-            String phase;
-            synchronized (this) {
-                phase = initializing ? "initialization" : "runtime";
-            }
-            if (message == null) {
-                return;
-            }
-            int colon = message.indexOf(':');
-            String operation = colon < 0 ? message : message.substring(0, colon);
-            String type = "";
-            if (colon >= 0) {
-                String suffix = message.substring(colon + 1).trim();
-                int end = suffix.indexOf(':');
-                String candidate = end < 0 ? suffix : suffix.substring(0, end);
-                if (candidate.matches("[A-Za-z_$][A-Za-z0-9_.$]*"
-                        + "(?:Exception|Error)")) {
-                    type = " type=" + candidate;
-                }
-            }
-            boolean error = operation.contains("failed") || operation.contains("rejected");
-            report(error ? ERROR : WARN, phase, operation + type, null);
-        } catch (Throwable ignored) {
-            // Diagnostics, including malformed legacy input, are never part of host behavior.
-        }
-    }
-
     private void report(int priority, String phase, String operation, Throwable failure) {
         try {
-            String detail = failureDetail(failure);
-            String key = safeToken(phase) + " event=" + safeToken(operation) + detail;
+            String event = safeToken(phase) + " event=" + safeToken(operation);
+            // Group by event and bounded cause types. Reading stacks before rate limiting
+            // would allocate a clone for every repeated failure, including suppressed ones.
+            String key = event + failureTypes(failure);
             synchronized (this) {
                 if (initializing) {
                     initializationIssues = increment(initializationIssues);
@@ -132,20 +113,20 @@ final class ModuleDiagnostics {
                 Issue issue = issues.get(key);
                 if (issue == null) {
                     if (issues.size() >= MAX_ISSUES) {
-                        emitIssue(priority, "diagnostics event=issue_capacity_exceeded", overflow);
+                        emitIssue(priority, "diagnostics event=issue_capacity_exceeded", overflow, null);
                         return;
                     }
                     issue = new Issue();
                     issues.put(key, issue);
                 }
-                emitIssue(priority, key, issue);
+                emitIssue(priority, event, issue, failure);
             }
         } catch (Throwable ignored) {
             // A failed logger or exceptional Throwable implementation must not escape.
         }
     }
 
-    private void emitIssue(int priority, String key, Issue issue) {
+    private void emitIssue(int priority, String key, Issue issue, Throwable failure) {
         issue.count = increment(issue.count);
         long timestamp = now();
         boolean escalated = priority > issue.priority;
@@ -155,7 +136,7 @@ final class ModuleDiagnostics {
             return;
         }
         issue.lastEmission = timestamp;
-        write(issue.priority, "phase=" + key + " count=" + issue.count);
+        write(issue.priority, "phase=" + key + failureDetail(failure) + " count=" + issue.count);
     }
 
     private void write(int priority, String message) {
@@ -190,6 +171,20 @@ final class ModuleDiagnostics {
                     ? item : '_');
         }
         return token.toString();
+    }
+
+    private static String failureTypes(Throwable failure) {
+        StringBuilder types = new StringBuilder();
+        Throwable current = failure;
+        for (int depth = 0; current != null && depth < 6; depth++) {
+            types.append(' ').append(current.getClass().getName());
+            Throwable next = current.getCause();
+            if (next == current) {
+                break;
+            }
+            current = next;
+        }
+        return types.toString();
     }
 
     private static String failureDetail(Throwable failure) {

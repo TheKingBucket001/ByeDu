@@ -72,6 +72,11 @@ public final class HookSettingsProvider extends ContentProvider {
             }
 
             synchronized (WRITE_LOCK) {
+                // Capability calls above may have waited while a newer service was bound.
+                // A stale request must not reset that connection's transaction baseline.
+                if (service != HookSettingsApplication.getService()) {
+                    return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                }
                 if (transactionService != service) {
                     transactions.newConnection();
                     transactionService = service;
@@ -82,20 +87,32 @@ public final class HookSettingsProvider extends ContentProvider {
                     return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
                 }
                 Map<String, ?> current = preferences.getAll();
+                if (service != HookSettingsApplication.getService()) {
+                    return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                }
                 FeatureConfiguration.WritePlan plan;
                 try {
                     plan = transactions.plan(current, flags);
                 } catch (IllegalArgumentException invalidState) {
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
                     transactions.uncertain();
                     diagnostics.error("settings", "metadata_validation", invalidState);
                     return failure(HookSettingsContract.ERROR_CORRUPT_PREFERENCES);
                 }
                 if (!plan.requiresCommit) {
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
                     return success(plan.configuration);
                 }
 
                 SharedPreferences.Editor editor = preferences.edit();
                 if (editor == null) {
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
                     transactions.failed(plan);
                     diagnostics.warning("settings", "editor_unavailable");
                     return failure(HookSettingsContract.ERROR_COMMIT_FAILED);
@@ -111,12 +128,24 @@ public final class HookSettingsProvider extends ContentProvider {
                     editor.putBoolean(feature.key(), plan.configuration.isEnabled(feature));
                 }
                 try {
-                    if (!editor.commit()) {
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
+                    boolean committed = editor.commit();
+                    // A Binder call already in flight cannot be cancelled here. If the
+                    // connection changed during it, do not confirm or acknowledge its result.
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
+                    if (!committed) {
                         transactions.failed(plan);
                         diagnostics.warning("settings", "commit_returned_false");
                         return failure(HookSettingsContract.ERROR_COMMIT_FAILED);
                     }
                 } catch (RuntimeException commitFailure) {
+                    if (service != HookSettingsApplication.getService()) {
+                        return failure(HookSettingsContract.ERROR_SERVICE_UNAVAILABLE);
+                    }
                     transactions.failed(plan);
                     diagnostics.error("settings", "commit", commitFailure);
                     return failure(HookSettingsContract.ERROR_COMMIT_FAILED);
