@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 import org.junit.Test;
 

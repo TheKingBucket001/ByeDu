@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 import org.junit.Test;
 
@@ -216,7 +216,7 @@ public final class ModuleDiagnosticsTest {
         });
         Throwable failure = new TextForbiddenFailure(textReads).initCause(cause);
         failure.setStackTrace(new StackTraceElement[] {
-                new StackTraceElement("dev.ByeDu.HostSettingsUi", "populateMarkedPage",
+                new StackTraceElement("dev.byedu.input.HostSettingsUi", "populateMarkedPage",
                         "HostSettingsUi.java", 390)
         });
 
@@ -235,8 +235,8 @@ public final class ModuleDiagnosticsTest {
         assertEquals(3, events.size());
         String message = events.get(2).message;
         assertTrue(message.startsWith("phase=settings event=populate_page type="));
-        assertTrue(message.contains("cause=dev.ByeDu.ModuleDiagnosticsTest$TextForbiddenFailure"));
-        assertTrue(message.contains("module_at=dev.ByeDu.HostSettingsUi.populateMarkedPage:390"));
+        assertTrue(message.contains("cause=dev.byedu.input.ModuleDiagnosticsTest$TextForbiddenFailure"));
+        assertTrue(message.contains("module_at=dev.byedu.input.HostSettingsUi.populateMarkedPage:390"));
         assertTrue(message.contains("at=Host.call:7"));
         assertTrue(message.endsWith("count=101"));
         assertEquals(0, textReads.get());
@@ -310,13 +310,13 @@ public final class ModuleDiagnosticsTest {
         Throwable failure = new NoSuchMethodException("must not expose an arbitrary message");
         failure.setStackTrace(new StackTraceElement[] {
                 new StackTraceElement("java.lang.Class", "getDeclaredMethod", "Class.java", 200),
-                new StackTraceElement("dev.ByeDu.HookEntry", "findMethod", "HookEntry.java", 3500),
-                new StackTraceElement("dev.ByeDu.HookEntry", "lambda$hookShopTabs$7", "HookEntry.java", 2120)
+                new StackTraceElement("dev.byedu.input.HookEntry", "findMethod", "HookEntry.java", 3500),
+                new StackTraceElement("dev.byedu.input.HookEntry", "lambda$hookShopTabs$7", "HookEntry.java", 2120)
         });
         diagnostics.error("install", "shop tabs", failure);
 
         String message = events.get(0).message;
-        assertTrue(message.contains("module_at=dev.ByeDu.HookEntry.lambda$hookShopTabs$7:2120"));
+        assertTrue(message.contains("module_at=dev.byedu.input.HookEntry.lambda$hookShopTabs$7:2120"));
         assertFalse(message.contains("must not expose"));
     }
 

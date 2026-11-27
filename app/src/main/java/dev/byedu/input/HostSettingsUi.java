@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 import android.app.Activity;
 import android.app.PendingIntent;
@@ -51,9 +51,9 @@ final class HostSettingsUi {
         executor.allowCoreThreadTimeOut(true);
         return executor;
     }
-    static final String ACTION = "dev.ByeDu.action.HOOK_SETTINGS";
-    static final String EXTRA_PAGE = "dev.ByeDu.extra.PAGE";
-    static final String EXTRA_SCHEMA = "dev.ByeDu.extra.SCHEMA";
+    static final String ACTION = "dev.byedu.input.action.HOOK_SETTINGS";
+    static final String EXTRA_PAGE = "dev.byedu.input.extra.PAGE";
+    static final String EXTRA_SCHEMA = "dev.byedu.input.extra.SCHEMA";
 
     static final String PAGE_ROOT = "root";
     static final String PAGE_CLIPBOARD = "clipboard";
@@ -69,10 +69,10 @@ final class HostSettingsUi {
     private static final String HOST_SUB_CONFIG_ACTIVITY =
             "com.baidu.input.ImeSubConfigActivity";
     private static final String HOST_TURBO_PREFERENCE_KEY = "pref_key_turbo_mode";
-    private static final String ENTRY_KEY = "dev.ByeDu.preference.HOOK_SETTINGS";
-    private static final String PAGE_KEY_PREFIX = "dev.ByeDu.preference.PAGE.";
+    private static final String ENTRY_KEY = "dev.byedu.input.preference.HOOK_SETTINGS";
+    private static final String PAGE_KEY_PREFIX = "dev.byedu.input.preference.PAGE.";
     private static final String BATCH_CATEGORY_KEY =
-            "dev.ByeDu.preference.BATCH_CATEGORY";
+            "dev.byedu.input.preference.BATCH_CATEGORY";
     private static final String SET_TYPE_EXTRA = "settype";
     private static final String TITLE_EXTRA = "title";
     private static final byte MODULE_PAGE_TYPE = 18;

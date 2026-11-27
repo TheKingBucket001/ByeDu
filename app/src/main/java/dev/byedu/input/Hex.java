@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 /** Fixed-width digest encoding without locale-sensitive formatters. */
 final class Hex {

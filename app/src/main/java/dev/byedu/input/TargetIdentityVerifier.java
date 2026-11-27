@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 import android.content.Context;
 import android.content.pm.PackageInfo;

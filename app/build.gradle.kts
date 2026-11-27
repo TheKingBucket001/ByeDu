@@ -27,7 +27,7 @@ val hasReleaseSigning =
         !releaseKeyPassword.isNullOrBlank()
 
 android {
-    namespace = "dev.ByeDu"
+    namespace = "dev.byedu.input"
     compileSdk = 36
 
     signingConfigs {
@@ -46,11 +46,11 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.ByeDu"
+        applicationId = "dev.byedu.input"
         minSdk = 27
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.8.6"
+        versionCode = 19
+        versionName = "0.8.7"
     }
 
     buildTypes {

@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 import java.util.ArrayList;
 import java.util.List;

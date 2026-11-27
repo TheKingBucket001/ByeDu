@@ -1,4 +1,4 @@
-package dev.ByeDu;
+package dev.byedu.input;
 
 /** Main-thread request identity for a preference page; no Android objects are retained. */
 final class PreferenceCommitSession {
